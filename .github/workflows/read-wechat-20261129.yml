@@ -1,0 +1,33 @@
+name: Read public article
+on:
+  push:
+    branches: ['tmp/wechat-read-20261129-jas']
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Retrieve and extract
+        run: |
+          python -m pip -q install requests beautifulsoup4
+          python - <<'PY'
+          import requests, bs4, concurrent.futures, re
+          url='https://mp.weixin.qq.com/s/jASxZ0fyMHtaTbS8iuXANw'
+          variants=[('desktop',url,'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'),('mobile',url,'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 MicroMessenger/8.0.44'),('translate','https://mp-weixin-qq-com.translate.goog/s/jASxZ0fyMHtaTbS8iuXANw?_x_tr_sl=zh-CN&_x_tr_tl=zh-TW&_x_tr_hl=zh-CN','Mozilla/5.0'),('jina','https://r.jina.ai/'+url,'Mozilla/5.0')]
+          def get(v):
+            name,u,ua=v
+            try:
+              r=requests.get(u,headers={'User-Agent':ua,'Accept-Language':'zh-CN,zh;q=0.9,en;q=0.8'},timeout=20)
+              s=bs4.BeautifulSoup(r.text,'html.parser')
+              body=s.select_one('#js_content')
+              title=s.select_one('#activity-name') or s.title
+              author=s.select_one('#js_name')
+              date=re.findall(r'(?:var\s+)?(?:ct|publish_time|createTime)\s*=\s*[^;\n]+',r.text)
+              print('RESULT',name,r.status_code,len(r.content),r.url,flush=True)
+              print('TITLE',title.get_text(strip=True) if title else '', 'AUTHOR',author.get_text(strip=True) if author else '', 'DATE',date[:4],flush=True)
+              if body:
+                print('BODY_START',name,body.get_text('\n',strip=True),'IMAGES',[(x.get('data-src') or x.get('src'),x.get('alt')) for x in body.select('img')], 'BODY_END',flush=True)
+              else:
+                print('FALLBACK',name,s.get_text(' ',strip=True)[:16000],flush=True)
+            except Exception as e: print('ERROR',name,str(e),flush=True)
+          with concurrent.futures.ThreadPoolExecutor(max_workers=4) as p: list(p.map(get,variants))
+          PY
