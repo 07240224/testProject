@@ -1,0 +1,55 @@
+name: Recover official source portraits and check reference
+on:
+  push:
+    branches: [tmp/baike-portraits-20261205]
+jobs:
+  recover:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - run: pip install requests beautifulsoup4 pillow
+      - shell: bash
+        run: |
+          mkdir -p result
+          python - <<'PY'
+          import requests,concurrent.futures as cf,pathlib,json,urllib.parse as U,io
+          from bs4 import BeautifulSoup
+          from PIL import Image
+          base='https://www.jp.square-enix.com/paranormasight/images/character/'
+          slugs=['tsutsumi','shigimaharu','kai','sakazaki','kurosuzu','tono','namigaki']
+          h={'User-Agent':'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36'}
+          def fetch(pair):
+            i,slug=pair
+            u=base+slug+'/paranorma_chara_'+slug+'_right_01.png'
+            r=requests.get(u,headers=h,timeout=20);r.raise_for_status()
+            im=Image.open(io.BytesIO(r.content))
+            path=pathlib.Path('result')/f'{i+1}_{slug}.png'
+            path.write_bytes(r.content)
+            print('PORTRAIT',i+1,u,im.size,im.mode,flush=True)
+            return dict(file=path.name,url=u,dimensions=im.size,mode=im.mode)
+          def page(u):
+            try:
+              r=requests.get(u,headers=h,timeout=15)
+              print('REFERENCE',r.status_code,len(r.content),r.url,flush=True)
+              soup=BeautifulSoup(r.content,'html.parser')
+              rows=[]
+              for img in soup.find_all('img'):
+                a=str(img)
+                if '704' in a or '800' in a: rows.append(a[:400])
+              print('IMG',str(rows)[:3000],flush=True)
+              return r.text
+            except Exception as e: print('REFERENCE ERROR',str(e),flush=True)
+          ref='https://baike.baidu.com/item/'+U.quote('灵视异闻 FILE23 本所七大不可思议')+'/64366250'
+          refs=['https://baike-baidu-com.translate.goog/item/'+U.quote('灵视异闻 FILE23 本所七大不可思议')+'/64366250?_x_tr_sl=zh-CN&_x_tr_tl=en&_x_tr_hl=en','https://www.lcks.com.cn/game/2588.html','https://www.downxia.com/downinfo/521691.html']
+          with cf.ThreadPoolExecutor(max_workers=10) as e:
+            fs=[e.submit(page,u) for u in refs]
+            result=list(e.map(fetch,enumerate(slugs)))
+            for i,f in enumerate(fs):
+              html=f.result()
+              if html: pathlib.Path(f'result/ref{i}.html').write_text(html)
+          pathlib.Path('result/manifest.json').write_text(json.dumps(result,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: official-portraits
+          path: result/
