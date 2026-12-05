@@ -1,0 +1,67 @@
+name: Fetch reference page portraits
+on:
+  push:
+    branches: [tmp/baike-portraits-20261205]
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - run: pip install requests beautifulsoup4 pillow
+      - shell: bash
+        run: |
+          mkdir -p result
+          python - <<'PY'
+          import requests, concurrent.futures as cf, re, json, pathlib, io, urllib.parse as U
+          from bs4 import BeautifulSoup
+          from PIL import Image
+          names=['津诘彻生','志岐间春惠','棹利飞太','逆崎约子','黑铃澪','灯野菖蒲','并垣祐太郎']
+          variants=[['津诘彻生','津詰徹生'],['志岐间春惠','志岐間春惠','志波間春恵'],['棹利飞太','棹利飛太','槕利飛太','槕利飞太'],['逆崎约子','逆崎約子'],['黑铃澪','黑鈴澪','黒鈴ミヲ'],['灯野菖蒲','燈野菖蒲'],['并垣祐太郎','並垣祐太郎','并垣佑太郎']]
+          orig='https://baike.baidu.com/item/'+U.quote('灵视异闻 FILE23 本所七大不可思议')+'/64366250'
+          mirror='https://www.newton.com.tw/wiki/'+U.quote('靈視異聞 FILE23 本所七大不可思議')+'/64366250'
+          urls=[orig,orig+'?fromtitle='+U.quote('本所七大不可思议')+'&fromid=65546535','https://baike.baidu.com/item/64366250',mirror]
+          agents=['Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36','Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36']
+          def get(task):
+            i,u,ua=task
+            try:
+              r=requests.get(u,headers={'User-Agent':ua,'Accept-Language':'zh-CN,zh;q=0.9,en;q=0.5'},timeout=18)
+              pathlib.Path('result/page%d.html'%i).write_bytes(r.content)
+              print('PAGE',i,r.status_code,len(r.content),r.url,flush=True)
+              return i,r.url,r.text
+            except Exception as e: print('ERR',i,str(e),flush=True)
+          tasks=[(i*2+j,u,ua) for i,u in enumerate(urls) for j,ua in enumerate(agents)]
+          with cf.ThreadPoolExecutor(max_workers=8) as e: pages=list(e.map(get,tasks))
+          candidates=[]
+          for result in pages:
+            if not result: continue
+            i,u,html=result
+            soup=BeautifulSoup(html,'html.parser')
+            for tr in soup.find_all('tr'):
+              s=tr.get_text(' ',strip=True)
+              for n,vs in enumerate(variants):
+                if not any(v in s for v in vs): continue
+                for img in tr.find_all('img'):
+                  print('MATCH',i,n,s[:60],str(img)[:800],flush=True)
+                  for k,v in img.attrs.items():
+                    if not isinstance(v,str): continue
+                    if v.startswith(('http','//','/')) and ('src' in k or 'url' in k):
+                      candidates.append((i,n,U.urljoin(u,v),u))
+          print('CANDIDATES',json.dumps(candidates,ensure_ascii=False),flush=True)
+          def download(c):
+            i,n,u,ref=c
+            try:
+              r=requests.get(u,headers={'User-Agent':agents[0],'Referer':ref},timeout=12)
+              im=Image.open(io.BytesIO(r.content))
+              if im.width<80 or im.height<80: return
+              name=f'result/portrait_{n+1}_page{i}_{abs(hash(u))%1000000}.png'
+              im.save(name)
+              return dict(file=name,url=u,ref=ref,role=names[n],size=im.size)
+            except Exception as e: print('IMAGE ERROR',u,str(e),flush=True)
+          with cf.ThreadPoolExecutor(max_workers=12) as e: records=list(e.map(download,list(dict.fromkeys(candidates))))
+          pathlib.Path('result/manifest.json').write_text(json.dumps([r for r in records if r],ensure_ascii=False,indent=2))
+          print('RESULT',pathlib.Path('result/manifest.json').read_text(),flush=True)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: baike-portraits
+          path: result/
