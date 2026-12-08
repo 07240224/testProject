@@ -1,0 +1,42 @@
+name: Read linked WeChat article
+on:
+  push:
+    branches: [tmp-wechat-h5ml-20261208]
+permissions:
+  contents: read
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Fetch and locate keyword
+        shell: bash
+        run: |
+          python - <<'PY'
+          import urllib.request, urllib.parse, concurrent.futures, re, html
+          u='https://mp.weixin.qq.com/s/h5mlWKtTMpB8tGn-5EDiAA'
+          targets=[
+          ('desktop',u,'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36'),
+          ('mobile',u,'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 MicroMessenger/8.0.53'),
+          ('translate','https://mp-weixin-qq-com.translate.goog/s/h5mlWKtTMpB8tGn-5EDiAA?_x_tr_sl=auto&_x_tr_tl=zh-CN&_x_tr_hl=zh-CN','Mozilla/5.0'),
+          ('jina','https://r.jina.ai/'+u,'Mozilla/5.0')]
+          def fetch(t):
+              name,url,ua=t
+              try:
+                  req=urllib.request.Request(url,headers={'User-Agent':ua,'Accept-Language':'zh-CN,zh;q=0.9','Referer':'https://mp.weixin.qq.com/'})
+                  with urllib.request.urlopen(req,timeout=18) as f:
+                      s=f.read().decode('utf-8','replace')
+                      status=f.status
+                  title=re.search(r'<title[^>]*>(.*?)</title>',s,re.S)
+                  s=re.sub(r'<(script|style)\b[^>]*>.*?</\1>',' ',s,flags=re.S|re.I)
+                  s=html.unescape(re.sub(r'<[^>]+>',' ',s))
+                  s=re.sub(r'\s+',' ',s)
+                  print(name,status,len(s),'TITLE:',title.group(1) if title else '')
+                  hits=list(re.finditer('大饼',s))
+                  for m in hits[:12]:
+                      print('CONTEXT:',s[max(0,m.start()-260):m.end()+260])
+                  if not hits: print('HEAD:',s[:600])
+              except Exception as e: print(name,repr(e))
+          with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
+              list(ex.map(fetch,targets))
+          PY
