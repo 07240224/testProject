@@ -20,7 +20,7 @@ jobs:
           opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
           req = urllib.request.Request(short_url, headers={"User-Agent": "Mozilla/5.0"})
           final_url = opener.open(req, timeout=30).geturl()
-          m = re.search(r"!2s(-?[\\w-]+)!", final_url) or re.search(r"/placelists/list/(-?[\\w-]+)", final_url)
+          m = re.search(r"!2s(-?[\w-]+)!", final_url) or re.search(r"/placelists/list/(-?[\w-]+)", final_url)
           if not m:
               raise SystemExit("Could not extract Google Maps list ID from: " + final_url)
           list_id = m.group(1)
