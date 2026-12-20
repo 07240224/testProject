@@ -1,0 +1,86 @@
+name: Fetch Google Maps shared list
+on:
+  push:
+    branches:
+      - temp/maps-shortlink-resolve-20261220
+permissions:
+  contents: read
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch shared list contents
+        run: |
+          python - <<'PY'
+          import http.cookiejar, json, re, secrets, urllib.parse, urllib.request
+          from pathlib import Path
+
+          short_url = "https://maps.app.goo.gl/X1nGjPjoTJmzihXS6?g_st=ac"
+          jar = http.cookiejar.CookieJar()
+          opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+          req = urllib.request.Request(short_url, headers={"User-Agent": "Mozilla/5.0"})
+          final_url = opener.open(req, timeout=30).geturl()
+          m = re.search(r"!2s(-?[\\w-]+)!", final_url) or re.search(r"/placelists/list/(-?[\\w-]+)", final_url)
+          if not m:
+              raise SystemExit("Could not extract Google Maps list ID from: " + final_url)
+          list_id = m.group(1)
+          list_page_url = f"https://www.google.com/maps/placelists/list/{list_id}"
+          session = secrets.token_urlsafe(16)
+          pb = ("!2e2!3e2!4i500!6m3" + f"!1s{session}" + "!15i204459!28e2"
+                + f"!13s{urllib.parse.quote(list_page_url, safe='')}" + "!16b1")
+          qs = urllib.parse.urlencode({"authuser":"0", "hl":"ja", "gl":"jp"})
+          api_url = f"https://www.google.com/maps/preview/entitylist/getlist?{qs}&pb={pb}"
+          headers = {
+              "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+              "Referer": list_page_url,
+          }
+          req = urllib.request.Request(api_url, headers=headers)
+          raw = opener.open(req, timeout=60).read().decode("utf-8")
+          if raw.startswith(")]}'"):
+              raw = raw[4:]
+          data = json.loads(raw)
+          root = data[0]
+          title = root[4] if len(root) > 4 else None
+          entries = root[8] if len(root) > 8 else []
+          places = []
+          for p in entries:
+              try:
+                  info = p[1]
+                  name = p[2]
+                  label = info[2] if len(info) > 2 else None
+                  address = info[4] if len(info) > 4 else None
+                  latlng = info[5] if len(info) > 5 else None
+                  lat, lng = (latlng[2], latlng[3]) if latlng and len(latlng) >= 4 else (None, None)
+                  cid = info[6] if len(info) > 6 and info[6] else None
+                  place_id = info[7] if len(info) > 7 else None
+                  places.append({"name":name,"label":label,"address":address,"lat":lat,"lng":lng,
+                                 "cid":(str(cid[0])+":"+str(cid[1])) if cid else None,"placeId":place_id})
+              except Exception as e:
+                  places.append({"parse_error":str(e),"raw":p})
+          Path("resolution").mkdir(exist_ok=True)
+          Path("resolution/list.json").write_text(json.dumps({"short_url":short_url,"final_url":final_url,
+              "list_id":list_id,"list_title":title,"total_count":root[12] if len(root)>12 else None,
+              "places":places,"raw_entry_count":len(entries)},ensure_ascii=False,indent=2),encoding="utf-8")
+          with open("resolution/list.csv","w",encoding="utf-8-sig") as f:
+              import csv
+              fields=["name","label","address","lat","lng","cid","placeId"]
+              w=csv.DictWriter(f,fieldnames=fields); w.writeheader()
+              for p in places:
+                  if "name" in p: w.writerow({k:p.get(k) for k in fields})
+          print("FINAL_URL",final_url)
+          print("LIST_ID",list_id)
+          print("LIST_TITLE",title)
+          print("TOTAL_COUNT",root[12] if len(root)>12 else None)
+          print("PARSED_COUNT",len(places))
+          for i,p in enumerate(places,1):
+              print(i, p.get("name"), "|", p.get("address"), "|", p.get("lat"), p.get("lng"))
+          if not places:
+              print("RAW_ROOT",json.dumps(root,ensure_ascii=False)[:12000])
+          PY
+      - name: Upload list data
+        uses: actions/upload-artifact@v4
+        with:
+          name: google-maps-place-list
+          path: resolution/
+          if-no-files-found: error
+          retention-days: 1
