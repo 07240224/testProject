@@ -60,7 +60,7 @@ jobs:
           Path("resolution").mkdir(exist_ok=True)
           Path("resolution/list.json").write_text(json.dumps({"short_url":short_url,"final_url":final_url,
               "list_id":list_id,"list_title":title,"total_count":root[12] if len(root)>12 else None,
-              "places":places,"raw_entry_count":len(entries)},ensure_ascii=False,indent=2),encoding="utf-8")
+              "places":places,"raw_entry_count":len(entries),"raw_entries":entries},ensure_ascii=False,indent=2),encoding="utf-8")
           with open("resolution/list.csv","w",encoding="utf-8-sig") as f:
               import csv
               fields=["name","label","address","lat","lng","cid","placeId"]
