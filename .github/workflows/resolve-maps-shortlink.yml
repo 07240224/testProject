@@ -1,0 +1,53 @@
+name: Resolve Google Maps short link
+on:
+  push:
+    branches:
+      - temp/maps-shortlink-resolve-20261220
+permissions:
+  contents: read
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Resolve short link and extract page metadata
+        run: |
+          python - <<'PY'
+          import json, re, html
+          import requests
+          from pathlib import Path
+
+          short_url = "https://maps.app.goo.gl/X1nGjPjoTJmzihXS6?g_st=ac"
+          headers = {
+              "User-Agent": "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
+              "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+              "Accept-Language": "ja,en-US;q=0.9,en;q=0.8",
+          }
+          r = requests.get(short_url, headers=headers, allow_redirects=True, timeout=(20, 90))
+          print("HTTP_STATUS", r.status_code)
+          print("FINAL_URL", r.url)
+          print("REDIRECTS", json.dumps([{"status":x.status_code,"url":x.url,"location":x.headers.get("Location")} for x in r.history], ensure_ascii=False))
+          body = r.text
+          title = re.search(r"<title[^>]*>(.*?)</title>", body, re.I|re.S)
+          title = html.unescape(re.sub(r"\s+", " ", title.group(1)).strip()) if title else ""
+          print("PAGE_TITLE", title)
+          for pattern in [r"https://www\.google\.com/maps[^\\\"'<> ]*", r"https://maps\.google\.com[^\\\"'<> ]*"]:
+              vals = re.findall(pattern, body)
+              for v in vals[:30]:
+                  print("MAP_URL", html.unescape(v)[:2000])
+          Path("resolution").mkdir(exist_ok=True)
+          Path("resolution/metadata.json").write_text(json.dumps({
+              "status":r.status_code,"final_url":r.url,"redirects":[{"status":x.status_code,"url":x.url,"location":x.headers.get("Location")} for x in r.history],"title":title
+          },ensure_ascii=False,indent=2),encoding="utf-8")
+          Path("resolution/page.html").write_text(body,encoding="utf-8")
+          text = re.sub(r"<(script|style)[^>]*>.*?</\\1>", " ", body, flags=re.I|re.S)
+          text = html.unescape(re.sub(r"<[^>]+>", " ", text))
+          text = re.sub(r"\s+", " ", text)
+          Path("resolution/page_text.txt").write_text(text[:200000],encoding="utf-8")
+          PY
+      - name: Upload resolved page
+        uses: actions/upload-artifact@v4
+        with:
+          name: maps-shortlink-resolution
+          path: resolution/
+          if-no-files-found: error
+          retention-days: 1
